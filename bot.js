@@ -7,8 +7,8 @@ const API_KEY = process.env.API_NINJAS_KEY;
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL = process.env.TELEGRAM_CHANNEL;
 
-const TIMEZONE = "Asia/Tashkent";
 const API_URL = "https://api.api-ninjas.com/v1/soccermatches";
+const TIMEZONE = "Asia/Tashkent";
 
 const LEAGUES = [
   { name: "PREMIER LEAGUE", code: "epl", flag: "🏴" },
@@ -23,31 +23,55 @@ const LEAGUES = [
 
 // ================= DATE =================
 
-function getTashkentDate() {
-  return new Date(
-    new Date().toLocaleString("en-US", {
-      timeZone: TIMEZONE
-    })
-  );
+function getTashkentParts() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(new Date());
+
+  const values = {};
+
+  for (const part of parts) {
+    values[part.type] = part.value;
+  }
+
+  return values;
 }
 
 function getDateString(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  return date.toISOString().slice(0, 10);
 }
 
 function getMatchWindow() {
-  const now = new Date();
+  const parts = getTashkentParts();
 
-  const tashkentNow = new Date(
-    now.getTime() + 5 * 60 * 60 * 1000
-  );
+  let year = Number(parts.year);
+  let month = Number(parts.month);
+  let day = Number(parts.day);
+  const hour = Number(parts.hour);
 
-  const localDate = tashkentNow.toISOString().slice(0, 10);
+  // Toshkentda soat 07:00 dan oldin bo'lsa,
+  // oynaning boshlanish sanasi kechagi kun bo'ladi.
+  if (hour < 7) {
+    const previousDay = new Date(
+      Date.UTC(year, month - 1, day - 1)
+    );
 
+    year = previousDay.getUTCFullYear();
+    month = previousDay.getUTCMonth() + 1;
+    day = previousDay.getUTCDate();
+  }
+
+  const localDate =
+    `${year}-${String(month).padStart(2, "0")}-` +
+    `${String(day).padStart(2, "0")}`;
+
+  // Toshkent UTC+5. Mahalliy 07:00 = UTC 02:00.
   const start = new Date(`${localDate}T02:00:00Z`);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
 
@@ -74,7 +98,9 @@ function formatDate(utcDate) {
 // ================= API =================
 
 async function getMatches(league, date) {
-  const url = `${API_URL}?league=${league}&date=${date}`;
+  const url =
+    `${API_URL}?league=${encodeURIComponent(league)}` +
+    `&date=${encodeURIComponent(date)}`;
 
   const response = await fetch(url, {
     headers: {
@@ -84,12 +110,19 @@ async function getMatches(league, date) {
 
   if (!response.ok) {
     const errorText = await response.text();
+
     throw new Error(
       `${league} API xatosi: ${response.status} ${errorText}`
     );
   }
 
-  return await response.json();
+  const data = await response.json();
+
+  if (!Array.isArray(data)) {
+    throw new Error(`${league}: API noto'g'ri ma'lumot qaytardi`);
+  }
+
+  return data;
 }
 
 async function getLeagueMatches(league) {
@@ -97,13 +130,14 @@ async function getLeagueMatches(league) {
 
   const dates = [];
 
-  // Ligalar mahalliy vaqtida berilgani uchun
-  // oldingi, bugungi va keyingi sanani tekshiramiz.
+  // Ligalar o'z mahalliy sanasi bo'yicha qaytargani sabab
+  // 3 ta sanani tekshiramiz.
   for (let offset = -1; offset <= 1; offset++) {
     const date = new Date(`${localDate}T12:00:00Z`);
+
     date.setUTCDate(date.getUTCDate() + offset);
 
-    dates.push(date.toISOString().slice(0, 10));
+    dates.push(getDateString(date));
   }
 
   const allMatches = [];
@@ -111,9 +145,10 @@ async function getLeagueMatches(league) {
   for (const date of dates) {
     const matches = await getMatches(league.code, date);
 
-    if (Array.isArray(matches)) {
-      allMatches.push(...matches);
-    }
+    allMatches.push(...matches);
+
+    // API so'rovlarini juda tez yubormaslik
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
 
   const uniqueMatches = new Map();
@@ -142,7 +177,100 @@ async function getLeagueMatches(league) {
     });
 }
 
-// ================= POSTER =================
+// ================= TEAM LOGOS =================
+
+const logoCache = new Map();
+
+function getTeamName(team) {
+  if (typeof team === "string") {
+    return team;
+  }
+
+  return team?.name || team?.abbreviation || "Football Club";
+}
+
+async function getTeamLogo(team) {
+  const teamName = getTeamName(team);
+
+  if (logoCache.has(teamName)) {
+    return logoCache.get(teamName);
+  }
+
+  try {
+    const query = encodeURIComponent(
+      `${teamName} football club logo`
+    );
+
+    const url =
+      "https://commons.wikimedia.org/w/api.php" +
+      "?action=query&format=json&generator=search" +
+      `&gsrsearch=${query}` +
+      "&gsrnamespace=6&gsrlimit=10" +
+      "&prop=imageinfo&iiprop=url&iiurlwidth=128";
+
+    const response = await fetch(url, {
+      headers: {
+        "User-Agent": "FutbolVaqtiBot/1.0"
+      }
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = await response.json();
+    const pages = Object.values(data.query?.pages || {});
+
+    const imagePage = pages.find(page => {
+      const title = (page.title || "").toLowerCase();
+
+      return (
+        title.includes("logo") ||
+        title.includes("crest") ||
+        title.includes("badge")
+      );
+    });
+
+    const imageUrl = imagePage?.imageinfo?.[0]?.thumburl;
+
+    if (!imageUrl) {
+      console.log(`Logo topilmadi: ${teamName}`);
+      return null;
+    }
+
+    const imageResponse = await fetch(imageUrl);
+
+    if (!imageResponse.ok) {
+      return null;
+    }
+
+    const imageBuffer = Buffer.from(
+      await imageResponse.arrayBuffer()
+    );
+
+    const logo = await sharp(imageBuffer)
+      .resize(68, 68, {
+        fit: "contain",
+        background: {
+          r: 255,
+          g: 255,
+          b: 255,
+          alpha: 0
+        }
+      })
+      .png()
+      .toBuffer();
+
+    logoCache.set(teamName, logo);
+
+    return logo;
+  } catch (error) {
+    console.log(`Logo xatosi (${teamName}): ${error.message}`);
+    return null;
+  }
+}
+
+// ================= POSTER DESIGN =================
 
 function escapeXml(text) {
   return String(text || "")
@@ -155,19 +283,17 @@ function escapeXml(text) {
 
 function createPosterSvg(league, matches, page, totalPages) {
   const width = 1080;
-  const height = 1350;
+  const height = 1450;
 
-  const { localDate } = getMatchWindow();
+  const { start } = getMatchWindow();
 
   let content = "";
 
   matches.forEach((match, index) => {
     const y = 310 + index * 96;
 
-    const home = escapeXml(match.home_team?.name || "Home");
-    const away = escapeXml(match.away_team?.name || "Away");
-
-    const time = formatTime(match.start_time);
+    const home = escapeXml(getTeamName(match.home_team));
+    const away = escapeXml(getTeamName(match.away_team));
 
     const homeAbbr = escapeXml(
       match.home_team?.abbreviation || "HOME"
@@ -177,9 +303,12 @@ function createPosterSvg(league, matches, page, totalPages) {
       match.away_team?.abbreviation || "AWAY"
     );
 
+    const time = formatTime(match.start_time);
+
     content += `
       <rect x="55" y="${y}" width="970" height="82"
-        rx="18" fill="#17243b" stroke="#293c5c" stroke-width="2"/>
+        rx="18" fill="#17243b"
+        stroke="#293c5c" stroke-width="2"/>
 
       <rect x="75" y="${y + 12}" width="68" height="58"
         rx="12" fill="#263d60"/>
@@ -190,7 +319,9 @@ function createPosterSvg(league, matches, page, totalPages) {
       </text>
 
       <text x="165" y="${y + 34}" font-size="25"
-        font-weight="bold" fill="#ffffff">${home}</text>
+        font-weight="bold" fill="#ffffff">
+        ${home}
+      </text>
 
       <text x="165" y="${y + 61}" font-size="18"
         fill="#94a3b8">HOME</text>
@@ -234,7 +365,7 @@ function createPosterSvg(league, matches, page, totalPages) {
       </linearGradient>
     </defs>
 
-    <rect width="1080" height="1350" fill="url(#bg)"/>
+    <rect width="${width}" height="${height}" fill="url(#bg)"/>
 
     <circle cx="950" cy="130" r="220"
       fill="#0e7490" opacity="0.13"/>
@@ -258,7 +389,7 @@ function createPosterSvg(league, matches, page, totalPages) {
 
     <text x="540" y="255" text-anchor="middle"
       font-size="25" fill="#94a3b8">
-      ${formatDate(new Date(`${localDate}T02:00:00Z`))}
+      ${formatDate(start)}
     </text>
 
     <rect x="55" y="280" width="970" height="4"
@@ -266,17 +397,17 @@ function createPosterSvg(league, matches, page, totalPages) {
 
     ${content}
 
-    <text x="540" y="1215" text-anchor="middle"
+    <text x="540" y="1315" text-anchor="middle"
       font-size="25" font-weight="bold" fill="#22d3ee">
       FUTBOL YANGILIKLARI VA O'YINLAR
     </text>
 
-    <text x="540" y="1260" text-anchor="middle"
+    <text x="540" y="1360" text-anchor="middle"
       font-size="20" fill="#94a3b8">
       @FutbolVaqti12
     </text>
 
-    <text x="540" y="1305" text-anchor="middle"
+    <text x="540" y="1405" text-anchor="middle"
       font-size="17" fill="#64748b">
       ${page} / ${totalPages}
     </text>
@@ -284,6 +415,8 @@ function createPosterSvg(league, matches, page, totalPages) {
   </svg>
   `;
 }
+
+// ================= CREATE POSTER WITH LOGOS =================
 
 async function createPoster(league, matches, page, totalPages) {
   const svg = createPosterSvg(
@@ -293,7 +426,43 @@ async function createPoster(league, matches, page, totalPages) {
     totalPages
   );
 
-  return await sharp(Buffer.from(svg))
+  const basePoster = await sharp(Buffer.from(svg))
+    .png()
+    .toBuffer();
+
+  const logoLayers = [];
+
+  for (let index = 0; index < matches.length; index++) {
+    const match = matches[index];
+
+    const homeLogo = await getTeamLogo(match.home_team);
+    const awayLogo = await getTeamLogo(match.away_team);
+
+    const y = 310 + index * 96 + 7;
+
+    if (homeLogo) {
+      logoLayers.push({
+        input: homeLogo,
+        left: 75,
+        top: y
+      });
+    }
+
+    if (awayLogo) {
+      logoLayers.push({
+        input: awayLogo,
+        left: 905,
+        top: y
+      });
+    }
+  }
+
+  if (logoLayers.length === 0) {
+    return basePoster;
+  }
+
+  return await sharp(basePoster)
+    .composite(logoLayers)
     .png()
     .toBuffer();
 }
@@ -305,6 +474,7 @@ async function sendPhoto(photo, caption) {
 
   form.append("chat_id", CHANNEL);
   form.append("caption", caption);
+
   form.append(
     "photo",
     new Blob([photo], { type: "image/png" }),
@@ -391,7 +561,6 @@ async function main() {
 
         await sendPhoto(poster, caption);
 
-        // Telegram'ga ketma-ket juda tez yubormaslik
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
     } catch (error) {
@@ -401,7 +570,6 @@ async function main() {
       );
     }
 
-    // API'ga ketma-ket juda tez so'rov yubormaslik
     await new Promise(resolve => setTimeout(resolve, 1500));
   }
 
