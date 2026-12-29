@@ -5,39 +5,27 @@ const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL = process.env.TELEGRAM_CHANNEL;
 const API_KEY = process.env.FOOTBALL_API_KEY;
 
-const API_URL = "https://v3.football.api-sports.io/fixtures";
 const TIMEZONE = "Asia/Tashkent";
 
-// Faqat shu 8 ta liga
-const LEAGUES = {
-  39: "ANGLIYA PREMIER LEAGUE",
-  140: "ISPANIYA LA LIGA",
-  135: "ITALIYA SERIE A",
-  78: "GERMANIYA BUNDESLIGA",
-  253: "AQSH MLS",
-  307: "SAUDIYA PRO LIGA",
-  61: "FRANSIYA LIGUE 1",
-  203: "TURKIYA SUPER LIG",
-};
+// Tanlangan 9 ta liga
+const LEAGUES = [
+  { id: 39, name: "ANGLIYA PREMIER LEAGUE" },
+  { id: 140, name: "ISPANIYA LA LIGA" },
+  { id: 135, name: "ITALIYA SERIE A" },
+  { id: 78, name: "GERMANIYA BUNDESLIGA" },
+  { id: 253, name: "MLS — AQSH" },
+  { id: 307, name: "SAUDIYA PRO LEAGUE" },
+  { id: 61, name: "FRANSIYA LIGUE 1" },
+  { id: 203, name: "TURKIYA SUPER LIG" },
+  { id: 335, name: "O'ZBEKISTON SUPERLIGASI" }
+];
 
-const WIDTH = 1000;
-const MATCHES_PER_IMAGE = 12;
-
-function escapeXml(text) {
-  return String(text || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
-function getToday() {
+function getTashkentDate() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: TIMEZONE,
     year: "numeric",
     month: "2-digit",
-    day: "2-digit",
+    day: "2-digit"
   }).formatToParts(new Date());
 
   const values = {};
@@ -48,51 +36,96 @@ function getToday() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function formatDate(date) {
-  return new Date(date + "T12:00:00").toLocaleDateString("uz-UZ", {
-    timeZone: TIMEZONE,
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+function addDays(dateString, days) {
+  const [year, month, day] = dateString.split("-").map(Number);
+
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+
+  return date.toISOString().slice(0, 10);
+}
+
+function getTimeWindow() {
+  const now = new Date();
+
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: TIMEZONE,
+      hour: "2-digit",
+      hourCycle: "h23"
+    }).format(now)
+  );
+
+  let startDate = getTashkentDate();
+
+  // Agar bot 07:00 dan oldin ishga tushsa,
+  // kechagi 07:00 dan bugungi 07:00 gacha oladi.
+  if (hour < 7) {
+    startDate = addDays(startDate, -1);
+  }
+
+  const endDate = addDays(startDate, 1);
+
+  // Toshkent UTC+5. 07:00 Toshkent = 02:00 UTC.
+  const startTime = new Date(`${startDate}T02:00:00Z`);
+  const endTime = new Date(`${endDate}T02:00:00Z`);
+
+  return {
+    startDate,
+    endDate,
+    startTime,
+    endTime
+  };
 }
 
 function formatTime(date) {
-  return new Intl.DateTimeFormat("uz-UZ", {
+  return new Intl.DateTimeFormat("en-GB", {
     timeZone: TIMEZONE,
     hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(date));
+    minute: "2-digit"
+  }).format(date);
 }
 
-async function getFixtures() {
-  const date = getToday();
+function escapeXml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
 
-  const response = await fetch(
-    `${API_URL}?date=${date}&timezone=${TIMEZONE}`,
-    {
-      headers: {
-        "x-apisports-key": API_KEY,
-      },
+async function getFixtures(league, startDate, endDate) {
+  const url = new URL("https://v3.football.api-sports.io/fixtures");
+
+  url.searchParams.set("league", league.id);
+  url.searchParams.set("from", startDate);
+  url.searchParams.set("to", endDate);
+  url.searchParams.set("timezone", TIMEZONE);
+
+  const response = await fetch(url, {
+    headers: {
+      "x-apisports-key": API_KEY
     }
-  );
+  });
 
   if (!response.ok) {
-    throw new Error(`API xatosi: ${response.status}`);
+    throw new Error(
+      `API xatosi: ${league.name} — ${response.status}`
+    );
   }
 
   const data = await response.json();
 
   if (data.errors && Object.keys(data.errors).length > 0) {
-    throw new Error(JSON.stringify(data.errors));
+    throw new Error(
+      `API javobi: ${JSON.stringify(data.errors)}`
+    );
   }
 
-  const fixtures = data.response || [];
-
-  return fixtures
-    .filter((match) => LEAGUES[match.league.id])
-    .sort((a, b) => new Date(a.fixture.date) - new Date(b.fixture.date));
+  return (data.response || []).map((match) => ({
+    ...match,
+    leagueName: league.name
+  }));
 }
 
 async function getLogoBase64(url) {
@@ -104,115 +137,187 @@ async function getLogoBase64(url) {
     if (!response.ok) return "";
 
     const buffer = Buffer.from(await response.arrayBuffer());
-    const contentType = response.headers.get("content-type") || "image/png";
 
-    return `data:${contentType};base64,${buffer.toString("base64")}`;
-  } catch (error) {
+    return buffer.toString("base64");
+  } catch {
     return "";
   }
 }
 
-function createPoster(matches, page, totalPages, date, logos) {
-  const rowHeight = 145;
+async function createPoster(matches, pageNumber, totalPages, startDate) {
+  const width = 1000;
+  const rowHeight = 125;
   const headerHeight = 250;
   const footerHeight = 100;
-  const height = headerHeight + matches.length * rowHeight + footerHeight;
 
-  let rows = "";
+  const height =
+    headerHeight +
+    matches.length * rowHeight +
+    footerHeight;
 
-  matches.forEach((match, index) => {
-    const y = headerHeight + index * rowHeight;
-    const home = escapeXml(match.teams.home.name);
-    const away = escapeXml(match.teams.away.name);
-    const league = escapeXml(LEAGUES[match.league.id]);
-    const time = formatTime(match.fixture.date);
+  const logos = await Promise.all(
+    matches.map(async (match) => {
+      const home = await getLogoBase64(match.teams.home.logo);
+      const away = await getLogoBase64(match.teams.away.logo);
 
-    const homeLogo = logos[match.teams.home.id] || "";
-    const awayLogo = logos[match.teams.away.id] || "";
+      return { home, away };
+    })
+  );
 
-    rows += `
-      <rect x="40" y="${y}" width="920" height="125" rx="22"
-        fill="#14233D" stroke="#263B5C" stroke-width="2"/>
+  let svg = `
+  <svg xmlns="http://www.w3.org/2000/svg"
+       width="${width}" height="${height}">
 
-      <text x="70" y="${y + 30}" font-size="17"
-        fill="#58D68D" font-weight="bold">${league}</text>
-
-      <image x="75" y="${y + 45}" width="65" height="65"
-        href="${homeLogo}" preserveAspectRatio="xMidYMid meet"/>
-
-      <text x="160" y="${y + 82}" font-size="25"
-        fill="#FFFFFF" font-weight="bold">${home}</text>
-
-      <text x="500" y="${y + 80}" text-anchor="middle"
-        font-size="27" fill="#FFD166" font-weight="bold">${time}</text>
-
-      <image x="590" y="${y + 45}" width="65" height="65"
-        href="${awayLogo}" preserveAspectRatio="xMidYMid meet"/>
-
-      <text x="675" y="${y + 82}" font-size="25"
-        fill="#FFFFFF" font-weight="bold">${away}</text>
-    `;
-  });
-
-  return `
-  <svg width="${WIDTH}" height="${height}" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#071426"/>
-        <stop offset="100%" stop-color="#102D4D"/>
+        <stop offset="0%" stop-color="#07152E"/>
+        <stop offset="100%" stop-color="#102B50"/>
       </linearGradient>
     </defs>
 
     <rect width="100%" height="100%" fill="url(#bg)"/>
 
-    <text x="500" y="75" text-anchor="middle"
-      font-size="48" font-weight="bold" fill="#FFFFFF">
-      FUTBOL VAQTI
-    </text>
+    <text x="500" y="75"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="48"
+      font-weight="bold"
+      fill="#FFFFFF">FUTBOL VAQTI</text>
 
-    <text x="500" y="135" text-anchor="middle"
-      font-size="38" font-weight="bold" fill="#58D68D">
-      BUGUNGI O'YINLAR
-    </text>
+    <text x="500" y="130"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="32"
+      font-weight="bold"
+      fill="#36D879">BUGUNGI O'YINLAR</text>
 
-    <text x="500" y="185" text-anchor="middle"
-      font-size="27" fill="#FFD166">
-      ${escapeXml(formatDate(date))}
-    </text>
+    <text x="500" y="180"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="25"
+      fill="#DDE8F5">${escapeXml(startDate)} | 07:00 — ERTAGA 07:00</text>
 
-    <text x="500" y="220" text-anchor="middle"
-      font-size="20" fill="#D6E4F0">
-      Toshkent vaqti • ${page}/${totalPages}
-    </text>
+    <text x="500" y="220"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="22"
+      fill="#AFC6E8">O'YINLAR TOSHKENT VAQTI BILAN</text>
+  `;
 
-    ${rows}
+  matches.forEach((match, index) => {
+    const y = headerHeight + index * rowHeight;
+    const homeName = escapeXml(match.teams.home.name);
+    const awayName = escapeXml(match.teams.away.name);
+    const leagueName = escapeXml(match.leagueName);
+    const time = formatTime(new Date(match.fixture.date));
 
-    <text x="500" y="${height - 35}" text-anchor="middle"
-      font-size="22" fill="#58D68D" font-weight="bold">
-      @FutbolVaqti12
-    </text>
+    svg += `
+      <rect x="25" y="${y}"
+        width="950" height="110"
+        rx="18"
+        fill="#16365D"
+        stroke="#284B75"
+        stroke-width="2"/>
+
+      <text x="500" y="${y + 28}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="17"
+        font-weight="bold"
+        fill="#36D879">${leagueName}</text>
+
+      <text x="500" y="${y + 72}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="24"
+        font-weight="bold"
+        fill="#FFFFFF">VS</text>
+
+      <text x="180" y="${y + 75}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="22"
+        font-weight="bold"
+        fill="#FFFFFF">${homeName}</text>
+
+      <text x="820" y="${y + 75}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="22"
+        font-weight="bold"
+        fill="#FFFFFF">${awayName}</text>
+
+      <text x="500" y="${y + 100}"
+        text-anchor="middle"
+        font-family="Arial"
+        font-size="20"
+        fill="#FFD54A">${time}</text>
+    `;
+
+    if (logos[index].home) {
+      svg += `
+        <image x="45" y="${y + 38}"
+          width="65" height="65"
+          href="data:image/png;base64,${logos[index].home}"
+          preserveAspectRatio="xMidYMid meet"/>
+      `;
+    }
+
+    if (logos[index].away) {
+      svg += `
+        <image x="890" y="${y + 38}"
+          width="65" height="65"
+          href="data:image/png;base64,${logos[index].away}"
+          preserveAspectRatio="xMidYMid meet"/>
+      `;
+    }
+  });
+
+  svg += `
+    <text x="500" y="${height - 45}"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="22"
+      font-weight="bold"
+      fill="#36D879">TELEGRAM: @FutbolVaqti12</text>
+
+    <text x="500" y="${height - 15}"
+      text-anchor="middle"
+      font-family="Arial"
+      font-size="16"
+      fill="#AFC6E8">Sahifa ${pageNumber}/${totalPages}</text>
+
   </svg>`;
+
+  return sharp(Buffer.from(svg))
+    .png()
+    .toBuffer();
 }
 
 async function sendPhoto(buffer, caption) {
   const form = new FormData();
 
   form.append("chat_id", CHANNEL);
-  form.append("photo", new Blob([buffer], { type: "image/png" }));
   form.append("caption", caption);
+
+  form.append(
+    "photo",
+    new Blob([buffer], { type: "image/png" }),
+    "futbol-vaqti.png"
+  );
 
   const response = await fetch(
     `https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`,
     {
       method: "POST",
-      body: form,
+      body: form
     }
   );
 
   const result = await response.json();
 
   if (!result.ok) {
-    throw new Error(`Telegram xatosi: ${result.description}`);
+    throw new Error(`Telegram xatosi: ${JSON.stringify(result)}`);
   }
 }
 
@@ -222,97 +327,105 @@ async function sendMessage(text) {
     {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": "application/json"
       },
       body: JSON.stringify({
         chat_id: CHANNEL,
-        text,
-      }),
+        text
+      })
     }
   );
 
   const result = await response.json();
 
   if (!result.ok) {
-    throw new Error(`Telegram xatosi: ${result.description}`);
+    throw new Error(`Telegram xatosi: ${JSON.stringify(result)}`);
   }
 }
 
 async function main() {
   if (!BOT_TOKEN || !CHANNEL || !API_KEY) {
-    throw new Error("GitHub Secrets ichida kerakli kalitlar topilmadi.");
+    throw new Error("Telegram yoki Football API secret topilmadi!");
   }
 
-  console.log("Bugungi futbol o'yinlari olinmoqda...");
+  const window = getTimeWindow();
 
-  const date = getToday();
-  const matches = await getFixtures();
+  console.log(
+    `O'yinlar oralig'i: ${window.startDate} 07:00 dan ${window.endDate} 07:00 gacha`
+  );
 
-  console.log(`Topilgan o'yinlar: ${matches.length}`);
+  let allMatches = [];
 
-  if (matches.length === 0) {
-    await sendMessage(
-      `⚽ ${formatDate(date)}\n\n` +
-      "Bugun tanlangan 8 ta ligada o'yin topilmadi.\n\n" +
-      "@FutbolVaqti12"
+  for (const league of LEAGUES) {
+    console.log(`Tekshirilmoqda: ${league.name}`);
+
+    const fixtures = await getFixtures(
+      league,
+      window.startDate,
+      window.endDate
     );
 
-    console.log("Bugun o'yin yo'q. Xabar yuborildi.");
+    allMatches.push(...fixtures);
+  }
+
+  // Faqat 07:00 dan ertasi kuni 07:00 gacha bo'lgan o'yinlar.
+  allMatches = allMatches.filter((match) => {
+    const kickoff = new Date(match.fixture.date);
+
+    return (
+      kickoff >= window.startTime &&
+      kickoff < window.endTime
+    );
+  });
+
+  // Vaqt bo'yicha saralash.
+  allMatches.sort(
+    (a, b) =>
+      new Date(a.fixture.date) - new Date(b.fixture.date)
+  );
+
+  console.log(`Jami o'yinlar: ${allMatches.length}`);
+
+  if (allMatches.length === 0) {
+    await sendMessage(
+      `⚽ FUTBOL VAQTI\n\n` +
+      `${window.startDate} 07:00 dan ${window.endDate} 07:00 gacha ` +
+      `tanlangan ligalarda o'yin topilmadi.`
+    );
+
     return;
   }
 
-  const logos = {};
+  // Har bir posterda 10 ta o'yin.
+  const pageSize = 10;
 
-  for (const match of matches) {
-    if (!logos[match.teams.home.id]) {
-      logos[match.teams.home.id] = await getLogoBase64(
-        match.teams.home.logo
-      );
-    }
+  const totalPages = Math.ceil(
+    allMatches.length / pageSize
+  );
 
-    if (!logos[match.teams.away.id]) {
-      logos[match.teams.away.id] = await getLogoBase64(
-        match.teams.away.logo
-      );
-    }
-  }
-
-  const totalPages = Math.ceil(matches.length / MATCHES_PER_IMAGE);
-
-  for (let page = 0; page < totalPages; page++) {
-    const start = page * MATCHES_PER_IMAGE;
-    const pageMatches = matches.slice(
-      start,
-      start + MATCHES_PER_IMAGE
+  for (let i = 0; i < totalPages; i++) {
+    const pageMatches = allMatches.slice(
+      i * pageSize,
+      (i + 1) * pageSize
     );
 
-    const svg = createPoster(
+    const poster = await createPoster(
       pageMatches,
-      page + 1,
+      i + 1,
       totalPages,
-      date,
-      logos
+      window.startDate
     );
-
-    const imageBuffer = await sharp(Buffer.from(svg))
-      .png()
-      .toBuffer();
 
     const caption =
-      page === 0
-        ? `⚽ BUGUNGI FUTBOL UCHRASHUVLARI\n\n` +
-          `📅 ${formatDate(date)}\n` +
-          `🏆 Tanlangan 8 ta liga\n` +
-          `🕘 Toshkent vaqti\n\n` +
-          `📲 @FutbolVaqti12`
-        : `⚽ Bugungi o'yinlar — ${page + 1}/${totalPages}\n@FutbolVaqti12`;
+      `⚽ FUTBOL VAQTI — BUGUNGI O'YINLAR\n` +
+      `📅 ${window.startDate} 07:00 — ${window.endDate} 07:00\n` +
+      `🌍 Toshkent vaqti\n` +
+      `📋 ${i + 1}-sahifa / ${totalPages}`;
 
-    await sendPhoto(imageBuffer, caption);
-
-    console.log(`${page + 1}/${totalPages} poster yuborildi.`);
+    await sendPhoto(poster, caption);
   }
 
-  console.log("Barcha posterlar Telegram kanalga yuborildi!");
+  console.log("Posterlar Telegram kanalga yuborildi!");
 }
 
 main().catch((error) => {
