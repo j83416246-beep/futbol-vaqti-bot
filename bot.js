@@ -10,6 +10,8 @@ const CHANNEL = process.env.TELEGRAM_CHANNEL;
 const API_URL = "https://api.api-ninjas.com/v1/soccermatches";
 const TIMEZONE = "Asia/Tashkent";
 
+const LOGO_API = "https://www.thesportsdb.com/api/v1/json/123/searchteams.php";
+
 const LEAGUES = [
   { name: "PREMIER LEAGUE", code: "epl", flag: "🏴" },
   { name: "LA LIGA", code: "laliga", flag: "🇪🇸" },
@@ -55,8 +57,6 @@ function getMatchWindow() {
   let day = Number(parts.day);
   const hour = Number(parts.hour);
 
-  // Toshkentda soat 07:00 dan oldin bo'lsa,
-  // oynaning boshlanish sanasi kechagi kun bo'ladi.
   if (hour < 7) {
     const previousDay = new Date(
       Date.UTC(year, month - 1, day - 1)
@@ -71,9 +71,12 @@ function getMatchWindow() {
     `${year}-${String(month).padStart(2, "0")}-` +
     `${String(day).padStart(2, "0")}`;
 
-  // Toshkent UTC+5. Mahalliy 07:00 = UTC 02:00.
+  // Toshkent 07:00 = UTC 02:00
   const start = new Date(`${localDate}T02:00:00Z`);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+
+  const end = new Date(
+    start.getTime() + 24 * 60 * 60 * 1000
+  );
 
   return { start, end, localDate };
 }
@@ -95,7 +98,7 @@ function formatDate(utcDate) {
   });
 }
 
-// ================= API =================
+// ================= API MATCHES =================
 
 async function getMatches(league, date) {
   const url =
@@ -130,8 +133,6 @@ async function getLeagueMatches(league) {
 
   const dates = [];
 
-  // Ligalar o'z mahalliy sanasi bo'yicha qaytargani sabab
-  // 3 ta sanani tekshiramiz.
   for (let offset = -1; offset <= 1; offset++) {
     const date = new Date(`${localDate}T12:00:00Z`);
 
@@ -147,7 +148,6 @@ async function getLeagueMatches(league) {
 
     allMatches.push(...matches);
 
-    // API so'rovlarini juda tez yubormaslik
     await new Promise(resolve => setTimeout(resolve, 500));
   }
 
@@ -169,7 +169,7 @@ async function getLeagueMatches(league) {
     })
     .filter(match => {
       return !["postponed", "canceled", "suspended"].includes(
-        match.status
+        String(match.status || "").toLowerCase()
       );
     })
     .sort((a, b) => {
@@ -189,58 +189,78 @@ function getTeamName(team) {
   return team?.name || team?.abbreviation || "Football Club";
 }
 
+function normalizeTeamName(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
 async function getTeamLogo(team) {
   const teamName = getTeamName(team);
+  const cacheKey = normalizeTeamName(teamName);
 
-  if (logoCache.has(teamName)) {
-    return logoCache.get(teamName);
+  if (logoCache.has(cacheKey)) {
+    return logoCache.get(cacheKey);
   }
 
   try {
-    const query = encodeURIComponent(
-      `${teamName} football club logo`
-    );
+    const query = encodeURIComponent(teamName);
 
-    const url =
-      "https://commons.wikimedia.org/w/api.php" +
-      "?action=query&format=json&generator=search" +
-      `&gsrsearch=${query}` +
-      "&gsrnamespace=6&gsrlimit=10" +
-      "&prop=imageinfo&iiprop=url&iiurlwidth=128";
+    const url = `${LOGO_API}?t=${query}`;
 
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": "FutbolVaqtiBot/1.0"
-      }
-    });
+    console.log(`🔍 Logotip qidirilmoqda: ${teamName}`);
+
+    const response = await fetch(url);
 
     if (!response.ok) {
+      console.log(
+        `Logo API xatosi (${teamName}): ${response.status}`
+      );
+
+      logoCache.set(cacheKey, null);
+
       return null;
     }
 
     const data = await response.json();
-    const pages = Object.values(data.query?.pages || {});
 
-    const imagePage = pages.find(page => {
-      const title = (page.title || "").toLowerCase();
+    const teams = data.teams || [];
 
-      return (
-        title.includes("logo") ||
-        title.includes("crest") ||
-        title.includes("badge")
-      );
-    });
+    if (teams.length === 0) {
+      console.log(`❌ Logotip topilmadi: ${teamName}`);
 
-    const imageUrl = imagePage?.imageinfo?.[0]?.thumburl;
+      logoCache.set(cacheKey, null);
+
+      return null;
+    }
+
+    const normalizedName = normalizeTeamName(teamName);
+
+    const selectedTeam =
+      teams.find(item => {
+        return normalizeTeamName(item.strTeam) === normalizedName;
+      }) || teams[0];
+
+    const imageUrl =
+      selectedTeam.strBadge ||
+      selectedTeam.strTeamBadge ||
+      selectedTeam.strTeamLogo;
 
     if (!imageUrl) {
-      console.log(`Logo topilmadi: ${teamName}`);
+      console.log(`❌ Badge mavjud emas: ${teamName}`);
+
+      logoCache.set(cacheKey, null);
+
       return null;
     }
 
     const imageResponse = await fetch(imageUrl);
 
     if (!imageResponse.ok) {
+      console.log(`Logo rasm yuklanmadi: ${teamName}`);
+
+      logoCache.set(cacheKey, null);
+
       return null;
     }
 
@@ -261,16 +281,24 @@ async function getTeamLogo(team) {
       .png()
       .toBuffer();
 
-    logoCache.set(teamName, logo);
+    logoCache.set(cacheKey, logo);
+
+    console.log(`✅ Logotip olindi: ${teamName}`);
 
     return logo;
+
   } catch (error) {
-    console.log(`Logo xatosi (${teamName}): ${error.message}`);
+    console.log(
+      `Logo xatosi (${teamName}): ${error.message}`
+    );
+
+    logoCache.set(cacheKey, null);
+
     return null;
   }
 }
 
-// ================= POSTER DESIGN =================
+// ================= SVG HELPERS =================
 
 function escapeXml(text) {
   return String(text || "")
@@ -280,6 +308,8 @@ function escapeXml(text) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 }
+
+// ================= POSTER DESIGN =================
 
 function createPosterSvg(league, matches, page, totalPages) {
   const width = 1080;
@@ -440,6 +470,7 @@ async function createPoster(league, matches, page, totalPages) {
 
     const y = 310 + index * 96 + 7;
 
+    // Home logotip
     if (homeLogo) {
       logoLayers.push({
         input: homeLogo,
@@ -448,6 +479,7 @@ async function createPoster(league, matches, page, totalPages) {
       });
     }
 
+    // Away logotip
     if (awayLogo) {
       logoLayers.push({
         input: awayLogo,
@@ -458,8 +490,14 @@ async function createPoster(league, matches, page, totalPages) {
   }
 
   if (logoLayers.length === 0) {
+    console.log("⚠️ Bu posterda logotip topilmadi.");
+
     return basePoster;
   }
+
+  console.log(
+    `🖼 Posterga ${logoLayers.length} ta logotip joylanmoqda.`
+  );
 
   return await sharp(basePoster)
     .composite(logoLayers)
@@ -497,7 +535,7 @@ async function sendPhoto(photo, caption) {
     );
   }
 
-  console.log("Poster kanalga yuborildi!");
+  console.log("✅ Poster kanalga yuborildi!");
 }
 
 // ================= MAIN =================
@@ -538,7 +576,10 @@ async function main() {
       totalMatches += matches.length;
 
       const pageSize = 10;
-      const totalPages = Math.ceil(matches.length / pageSize);
+
+      const totalPages = Math.ceil(
+        matches.length / pageSize
+      );
 
       for (let i = 0; i < totalPages; i++) {
         const pageMatches = matches.slice(
@@ -561,8 +602,11 @@ async function main() {
 
         await sendPhoto(poster, caption);
 
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        await new Promise(resolve =>
+          setTimeout(resolve, 2000)
+        );
       }
+
     } catch (error) {
       console.error(
         `${league.name} xatosi:`,
@@ -570,14 +614,21 @@ async function main() {
       );
     }
 
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await new Promise(resolve =>
+      setTimeout(resolve, 1500)
+    );
   }
 
   console.log("\nBarcha ligalar tekshirildi.");
-  console.log("Jami topilgan o'yinlar:", totalMatches);
+
+  console.log(
+    "Jami topilgan o'yinlar:",
+    totalMatches
+  );
 }
 
 main().catch(error => {
   console.error("BOT XATOSI:", error);
+
   process.exit(1);
 });
