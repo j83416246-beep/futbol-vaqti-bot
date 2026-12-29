@@ -1,221 +1,144 @@
 
 const fs = require("fs");
+const sharp = require("sharp");
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL = process.env.TELEGRAM_CHANNEL;
-const GEMINI_KEY = process.env.GEMINI_API_KEY;
+const FOOTBALL_API_KEY = process.env.FOOTBALL_API_KEY;
 
-const RSS_URL = "https://feeds.bbci.co.uk/sport/football/rss.xml";
 const STATE_FILE = "posted.json";
-const MODEL = "gemini-3.5-flash";
-const DAILY_LIMIT = 5;
+const TIMEZONE = "Asia/Tashkent";
 
-function todayInUzbekistan() {
+function getToday() {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Tashkent",
+    timeZone: TIMEZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
   }).format(new Date());
 }
 
-function getTag(xml, tag) {
-  const match = xml.match(
-    new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i")
-  );
-
-  return match
-    ? match[1].replace(/<!\[CDATA\[|\]\]>/g, "").trim()
-    : "";
+function escapeXml(text = "") {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-function cleanText(value = "") {
-  return value
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;|&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
-      String.fromCodePoint(parseInt(n, 16))
-    )
-    .replace(/\s+/g, " ")
-    .trim();
-}
+async function getFixtures() {
+  const date = getToday();
 
-function loadState() {
-  if (!fs.existsSync(STATE_FILE)) {
-    return {
-      date: todayInUzbekistan(),
-      count: 0,
-      seen: []
-    };
-  }
-
-  const oldData = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-
-  // Old format compatibility
-  if (Array.isArray(oldData)) {
-    return {
-      date: todayInUzbekistan(),
-      count: 0,
-      seen: oldData
-    };
-  }
-
-  return {
-    date: oldData.date || todayInUzbekistan(),
-    count: Number(oldData.count) || 0,
-    seen: Array.isArray(oldData.seen) ? oldData.seen : []
-  };
-}
-
-function saveState(state) {
-  fs.writeFileSync(
-    STATE_FILE,
-    JSON.stringify(state, null, 2)
-  );
-}
-
-async function createImportantPosts(items) {
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+    `https://v3.football.api-sports.io/fixtures?date=${date}&timezone=${TIMEZONE}`,
     {
-      method: "POST",
       headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_KEY
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{
-            text: `Sen FUTBOL VAQTI kanalining bosh muharririsan.
-
-Vazifang: futbol yangiliklari ichidan faqat ENG MUHIM voqealarni tanlash.
-
-MUHIM YANGILIKLAR:
-- Katta va rasmiy transferlar.
-- Mashhur futbolchilarning jarohati yoki qaytishi.
-- Muhim xalqaro va klub o'yinlari natijalari.
-- Yirik turnirlar va musobaqalar.
-- Murabbiylar iste'fosi yoki tayinlanishi.
-- Rekordlar va tarixiy voqealar.
-- O'zbekiston futbolidagi katta yangiliklar.
-
-MUHIM EMAS:
-- Oddiy mish-mishlar.
-- Mayda va ahamiyatsiz xabarlar.
-- Oddiy intervyular.
-- Takrorlangan yangiliklar.
-- Tasdiqlanmagan transferlar.
-
-Har bir yangilikni alohida bahola.
-Faqat haqiqatdan muhimlarini tanla.
-Muhim yangilik yetarli bo'lmasa, kamroq post qaytar.
-
-POST TALABLARI:
-- Tabiiy, ravon o'zbek tilida yoz.
-- Kuchli va qiziqarli sarlavha.
-- 50-90 so'z atrofida.
-- Muhim faktlarni saqla.
-- Hech qanday faktni to'qima.
-- 2-3 ta mos emoji ishlat.
-- Oxirida qisqa savol bo'lsin.
-- 2-4 ta hashtag qo'sh.
-- Manba nomi yoki havolasini yozma.
-- Reklama yoki ortiqcha gaplar bo'lmasin.
-
-Javobni faqat JSON formatida qaytar:
-{
-  "posts": [
-    {
-      "index": 0,
-      "important": true,
-      "title": "Yangilik sarlavhasi",
-      "body": "Yangilik matni",
-      "question": "Sizning fikringiz?",
-      "hashtags": "#Futbol #FutbolVaqti"
-    }
-  ]
-}
-
-Index — berilgan ro'yxatdagi yangilik raqami.
-Muhim bo'lmagan yangiliklarni posts ro'yxatiga kiritma.`
-          }]
-        },
-        contents: [{
-          role: "user",
-          parts: [{
-            text: JSON.stringify(items.map((item, index) => ({
-              index,
-              title: item.title,
-              description: item.description
-            })))
-          }]
-        }],
-        generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens: 5000,
-          responseMimeType: "application/json"
-        }
-      })
+        "x-apisports-key": FOOTBALL_API_KEY
+      }
     }
   );
 
   if (!response.ok) {
-    throw new Error("Gemini xatosi: " + await response.text());
+    throw new Error("API-Football xatosi: " + await response.text());
   }
 
   const data = await response.json();
 
-  const answer = data.candidates?.[0]?.content?.parts
-    ?.map(part => part.text || "")
-    .join("")
-    .trim();
-
-  if (!answer) {
-    throw new Error("Gemini bo'sh javob qaytardi.");
+  if (data.errors && Object.keys(data.errors).length > 0) {
+    throw new Error(JSON.stringify(data.errors));
   }
 
-  return JSON.parse(answer);
+  return data.response || [];
 }
 
-function makePost(item) {
-  const title = cleanText(item.title);
-  const body = cleanText(item.body);
-  const question = cleanText(item.question);
-  const hashtags = cleanText(item.hashtags);
-
-  return `⚽️ FUTBOL VAQTI
-━━━━━━━━━━━━━━━━━━
-
-🔥 ${title.toUpperCase()}
-
-${body}
-
-💬 ${question}
-
-━━━━━━━━━━━━━━━━━━
-⚽️ ENG MUHIM FUTBOL YANGILIKLARI
-
-${hashtags}`;
+function formatTime(date) {
+  return new Intl.DateTimeFormat("uz-UZ", {
+    timeZone: TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(new Date(date));
 }
 
-async function sendTelegram(message) {
+function createSvg(fixtures) {
+  const matches = fixtures.slice(0, 10);
+
+  const rows = matches.map((match, index) => {
+    const y = 270 + index * 105;
+
+    const home = escapeXml(match.teams.home.name);
+    const away = escapeXml(match.teams.away.name);
+    const league = escapeXml(match.league.name);
+    const time = formatTime(match.fixture.date);
+
+    return `
+      <rect x="45" y="${y}" width="910" height="90"
+        rx="18" fill="#172638"/>
+
+      <text x="75" y="${y + 30}" font-size="17"
+        fill="#8FA8C0">${league}</text>
+
+      <text x="75" y="${y + 65}" font-size="23"
+        font-weight="bold" fill="#FFFFFF">${home}</text>
+
+      <text x="700" y="${y + 65}" font-size="23"
+        font-weight="bold" fill="#FFFFFF">${away}</text>
+
+      <text x="500" y="${y + 60}" font-size="24"
+        font-weight="bold" fill="#FFD700"
+        text-anchor="middle">${time}</text>
+    `;
+  }).join("");
+
+  const height = Math.max(700, 300 + matches.length * 105);
+
+  return `
+  <svg xmlns="http://www.w3.org/2000/svg"
+       width="1000" height="${height}">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#061626"/>
+        <stop offset="100%" stop-color="#123D32"/>
+      </linearGradient>
+    </defs>
+
+    <rect width="100%" height="100%" fill="url(#bg)"/>
+
+    <text x="500" y="85" text-anchor="middle"
+      font-size="45" font-weight="bold"
+      fill="#FFFFFF">⚽ FUTBOL VAQTI</text>
+
+    <text x="500" y="145" text-anchor="middle"
+      font-size="30" font-weight="bold"
+      fill="#FFD700">BUGUNGI FUTBOL O'YINLARI</text>
+
+    <text x="500" y="200" text-anchor="middle"
+      font-size="22" fill="#D5E5F2">${getToday()}</text>
+
+    ${rows}
+
+    <text x="500" y="${height - 35}" text-anchor="middle"
+      font-size="20" font-weight="bold"
+      fill="#FFFFFF">ENG MUHIM FUTBOL UCHRASHUVLARI</text>
+  </svg>
+  `;
+}
+
+async function sendPhoto(buffer, caption) {
+  const form = new FormData();
+
+  form.append("chat_id", CHANNEL);
+  form.append("caption", caption);
+  form.append(
+    "photo",
+    new Blob([buffer], { type: "image/png" }),
+    "fixtures.png"
+  );
+
   const response = await fetch(
-    `https://api.telegram.org/bot${TOKEN}/sendMessage`,
+    `https://api.telegram.org/bot${TOKEN}/sendPhoto`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        chat_id: CHANNEL,
-        text: message,
-        disable_web_page_preview: true
-      })
+      body: form
     }
   );
 
@@ -227,95 +150,32 @@ async function sendTelegram(message) {
 }
 
 async function main() {
-  if (!TOKEN || !CHANNEL || !GEMINI_KEY) {
+  if (!TOKEN || !CHANNEL || !FOOTBALL_API_KEY) {
     throw new Error("GitHub Secrets sozlamalarini tekshiring!");
   }
 
-  const state = loadState();
-  const today = todayInUzbekistan();
+  const fixtures = await getFixtures();
 
-  if (state.date !== today) {
-    state.date = today;
-    state.count = 0;
-  }
-
-  const rssResponse = await fetch(RSS_URL);
-
-  if (!rssResponse.ok) {
-    throw new Error("RSS yangiliklarini olib bo'lmadi.");
-  }
-
-  const xml = await rssResponse.text();
-
-  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)]
-    .map(match => {
-      const item = match[1];
-
-      return {
-        title: cleanText(getTag(item, "title")),
-        description: cleanText(getTag(item, "description")),
-        link: getTag(item, "link"),
-        id: getTag(item, "guid") || getTag(item, "link")
-      };
-    })
-    .filter(item => item.title && item.id);
-
-  const fresh = items
-    .filter(item => !state.seen.includes(item.id))
-    .slice(0, 15);
-
-  if (fresh.length === 0) {
-    console.log("Yangi yangilik topilmadi.");
+  if (fixtures.length === 0) {
+    console.log("Bugun futbol o'yinlari topilmadi.");
     return;
   }
 
-  const remaining = DAILY_LIMIT - state.count;
+  const svg = createSvg(fixtures);
 
-  if (remaining <= 0) {
-    state.seen.push(...fresh.map(item => item.id));
-    state.seen = [...new Set(state.seen)].slice(-1000);
-    saveState(state);
+  const imageBuffer = await sharp(Buffer.from(svg))
+    .png()
+    .toBuffer();
 
-    console.log("Bugungi 5 ta post limiti tugadi.");
-    return;
-  }
+  const caption =
+    `⚽️ BUGUNGI FUTBOL O'YINLARI\n\n` +
+    `📅 ${getToday()}\n` +
+    `🏟 Bugungi uchrashuvlar ro'yxati.\n\n` +
+    `⚽ FUTBOL VAQTI`;
 
-  console.log("Yangi yangiliklar tekshirilmoqda...");
+  await sendPhoto(imageBuffer, caption);
 
-  const result = await createImportantPosts(fresh);
-  const selected = (result.posts || [])
-    .filter(post =>
-      post.important === true &&
-      Number.isInteger(post.index) &&
-      post.index >= 0 &&
-      post.index < fresh.length &&
-      post.title &&
-      post.body
-    )
-    .slice(0, remaining);
-
-  // Process these news items so they are not repeated.
-  state.seen.push(...fresh.map(item => item.id));
-
-  for (const post of selected) {
-    const original = fresh[post.index];
-
-    await sendTelegram(makePost(post));
-
-    state.count++;
-
-    console.log("Yuborildi: " + original.title);
-
-    if (state.count >= DAILY_LIMIT) {
-      break;
-    }
-  }
-
-  state.seen = [...new Set(state.seen)].slice(-1000);
-  saveState(state);
-
-  console.log(`Bugun yuborilgan postlar: ${state.count}/${DAILY_LIMIT}`);
-  console.log("Bot muvaffaqiyatli ishladi!");
+  console.log("Bugungi futbol o'yinlari rasmli post qilindi!");
 }
 
 main().catch(error => {
