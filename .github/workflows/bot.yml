@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  football-news:
+  run-bot:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get repository
+      - name: Checkout repository
         uses: actions/checkout@v5
 
       - name: Setup Node.js
@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install image library
+      - name: Install dependencies
         run: npm install sharp
 
       - name: Run football bot
@@ -30,15 +30,4 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
-
-      - name: Save posted news history
-        run: |
-          git config user.name "Futbol Vaqti Bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add posted.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Update posted news history"
-            git push
-          fi
+          API_NINJAS_KEY: ${{ secrets.API_NINJAS_KEY }}
