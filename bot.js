@@ -6,8 +6,9 @@ const CHANNEL = process.env.TELEGRAM_CHANNEL;
 const API_KEY = process.env.FOOTBALL_API_KEY;
 
 const TIMEZONE = "Asia/Tashkent";
+const SEASON = 2026;
 
-// Tanlangan 9 ta liga
+// 9 ta liga
 const LEAGUES = [
   { id: 39, name: "ANGLIYA PREMIER LEAGUE" },
   { id: 140, name: "ISPANIYA LA LIGA" },
@@ -20,6 +21,7 @@ const LEAGUES = [
   { id: 335, name: "O'ZBEKISTON SUPERLIGASI" }
 ];
 
+// Toshkentdagi bugungi sanani aniqlash
 function getTashkentDate() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: TIMEZONE,
@@ -29,6 +31,7 @@ function getTashkentDate() {
   }).formatToParts(new Date());
 
   const values = {};
+
   for (const part of parts) {
     values[part.type] = part.value;
   }
@@ -36,14 +39,18 @@ function getTashkentDate() {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+// Sana ustiga kun qo'shish
 function addDays(dateString, days) {
   const [year, month, day] = dateString.split("-").map(Number);
 
-  const date = new Date(Date.UTC(year, month - 1, day + days));
+  const date = new Date(
+    Date.UTC(year, month - 1, day + days)
+  );
 
   return date.toISOString().slice(0, 10);
 }
 
+// 07:00 dan ertasi kuni 07:00 gacha vaqt oralig'i
 function getTimeWindow() {
   const now = new Date();
 
@@ -57,15 +64,13 @@ function getTimeWindow() {
 
   let startDate = getTashkentDate();
 
-  // Agar bot 07:00 dan oldin ishga tushsa,
-  // kechagi 07:00 dan bugungi 07:00 gacha oladi.
   if (hour < 7) {
     startDate = addDays(startDate, -1);
   }
 
   const endDate = addDays(startDate, 1);
 
-  // Toshkent UTC+5. 07:00 Toshkent = 02:00 UTC.
+  // Toshkent UTC+5: 07:00 = UTC 02:00
   const startTime = new Date(`${startDate}T02:00:00Z`);
   const endTime = new Date(`${endDate}T02:00:00Z`);
 
@@ -77,6 +82,7 @@ function getTimeWindow() {
   };
 }
 
+// O'yin vaqtini Toshkent vaqtida ko'rsatish
 function formatTime(date) {
   return new Intl.DateTimeFormat("en-GB", {
     timeZone: TIMEZONE,
@@ -85,6 +91,7 @@ function formatTime(date) {
   }).format(date);
 }
 
+// SVG matnlarini xavfsiz qilish
 function escapeXml(text) {
   return String(text ?? "")
     .replace(/&/g, "&amp;")
@@ -94,10 +101,17 @@ function escapeXml(text) {
     .replace(/'/g, "&apos;");
 }
 
+// API-Football'dan o'yinlarni olish
 async function getFixtures(league, startDate, endDate) {
-  const url = new URL("https://v3.football.api-sports.io/fixtures");
+  const url = new URL(
+    "https://v3.football.api-sports.io/fixtures"
+  );
 
   url.searchParams.set("league", league.id);
+
+  // MUHIM: season parametri qo'shildi
+  url.searchParams.set("season", String(SEASON));
+
   url.searchParams.set("from", startDate);
   url.searchParams.set("to", endDate);
   url.searchParams.set("timezone", TIMEZONE);
@@ -128,23 +142,35 @@ async function getFixtures(league, startDate, endDate) {
   }));
 }
 
+// Jamoa logotipini Base64 shaklida olish
 async function getLogoBase64(url) {
   if (!url) return "";
 
   try {
     const response = await fetch(url);
 
-    if (!response.ok) return "";
+    if (!response.ok) {
+      return "";
+    }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const buffer = Buffer.from(
+      await response.arrayBuffer()
+    );
 
     return buffer.toString("base64");
-  } catch {
+  } catch (error) {
+    console.log("Logotip yuklanmadi:", url);
     return "";
   }
 }
 
-async function createPoster(matches, pageNumber, totalPages, startDate) {
+// Poster yaratish
+async function createPoster(
+  matches,
+  pageNumber,
+  totalPages,
+  startDate
+) {
   const width = 1000;
   const rowHeight = 125;
   const headerHeight = 250;
@@ -157,8 +183,13 @@ async function createPoster(matches, pageNumber, totalPages, startDate) {
 
   const logos = await Promise.all(
     matches.map(async (match) => {
-      const home = await getLogoBase64(match.teams.home.logo);
-      const away = await getLogoBase64(match.teams.away.logo);
+      const home = await getLogoBase64(
+        match.teams.home.logo
+      );
+
+      const away = await getLogoBase64(
+        match.teams.away.logo
+      );
 
       return { home, away };
     })
@@ -166,7 +197,8 @@ async function createPoster(matches, pageNumber, totalPages, startDate) {
 
   let svg = `
   <svg xmlns="http://www.w3.org/2000/svg"
-       width="${width}" height="${height}">
+       width="${width}"
+       height="${height}">
 
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -206,10 +238,14 @@ async function createPoster(matches, pageNumber, totalPages, startDate) {
 
   matches.forEach((match, index) => {
     const y = headerHeight + index * rowHeight;
+
     const homeName = escapeXml(match.teams.home.name);
     const awayName = escapeXml(match.teams.away.name);
     const leagueName = escapeXml(match.leagueName);
-    const time = formatTime(new Date(match.fixture.date));
+
+    const time = formatTime(
+      new Date(match.fixture.date)
+    );
 
     svg += `
       <rect x="25" y="${y}"
@@ -294,6 +330,7 @@ async function createPoster(matches, pageNumber, totalPages, startDate) {
     .toBuffer();
 }
 
+// Telegram kanalga rasm yuborish
 async function sendPhoto(buffer, caption) {
   const form = new FormData();
 
@@ -302,7 +339,9 @@ async function sendPhoto(buffer, caption) {
 
   form.append(
     "photo",
-    new Blob([buffer], { type: "image/png" }),
+    new Blob([buffer], {
+      type: "image/png"
+    }),
     "futbol-vaqti.png"
   );
 
@@ -317,10 +356,13 @@ async function sendPhoto(buffer, caption) {
   const result = await response.json();
 
   if (!result.ok) {
-    throw new Error(`Telegram xatosi: ${JSON.stringify(result)}`);
+    throw new Error(
+      `Telegram xatosi: ${JSON.stringify(result)}`
+    );
   }
 }
 
+// Telegram kanalga matn yuborish
 async function sendMessage(text) {
   const response = await fetch(
     `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`,
@@ -339,13 +381,18 @@ async function sendMessage(text) {
   const result = await response.json();
 
   if (!result.ok) {
-    throw new Error(`Telegram xatosi: ${JSON.stringify(result)}`);
+    throw new Error(
+      `Telegram xatosi: ${JSON.stringify(result)}`
+    );
   }
 }
 
+// Asosiy bot
 async function main() {
   if (!BOT_TOKEN || !CHANNEL || !API_KEY) {
-    throw new Error("Telegram yoki Football API secret topilmadi!");
+    throw new Error(
+      "Telegram yoki Football API secret topilmadi!"
+    );
   }
 
   const window = getTimeWindow();
@@ -354,10 +401,14 @@ async function main() {
     `O'yinlar oralig'i: ${window.startDate} 07:00 dan ${window.endDate} 07:00 gacha`
   );
 
+  console.log(`API mavsumi: ${SEASON}`);
+
   let allMatches = [];
 
   for (const league of LEAGUES) {
-    console.log(`Tekshirilmoqda: ${league.name}`);
+    console.log(
+      `Tekshirilmoqda: ${league.name}`
+    );
 
     const fixtures = await getFixtures(
       league,
@@ -368,7 +419,7 @@ async function main() {
     allMatches.push(...fixtures);
   }
 
-  // Faqat 07:00 dan ertasi kuni 07:00 gacha bo'lgan o'yinlar.
+  // Faqat belgilangan 24 soatlik vaqt oralig'i
   allMatches = allMatches.filter((match) => {
     const kickoff = new Date(match.fixture.date);
 
@@ -378,25 +429,29 @@ async function main() {
     );
   });
 
-  // Vaqt bo'yicha saralash.
+  // O'yinlarni vaqt bo'yicha saralash
   allMatches.sort(
     (a, b) =>
-      new Date(a.fixture.date) - new Date(b.fixture.date)
+      new Date(a.fixture.date) -
+      new Date(b.fixture.date)
   );
 
-  console.log(`Jami o'yinlar: ${allMatches.length}`);
+  console.log(
+    `Jami o'yinlar: ${allMatches.length}`
+  );
 
   if (allMatches.length === 0) {
     await sendMessage(
       `⚽ FUTBOL VAQTI\n\n` +
-      `${window.startDate} 07:00 dan ${window.endDate} 07:00 gacha ` +
+      `${window.startDate} 07:00 dan ` +
+      `${window.endDate} 07:00 gacha ` +
       `tanlangan ligalarda o'yin topilmadi.`
     );
 
     return;
   }
 
-  // Har bir posterda 10 ta o'yin.
+  // Bir posterda 10 ta o'yin
   const pageSize = 10;
 
   const totalPages = Math.ceil(
@@ -425,7 +480,9 @@ async function main() {
     await sendPhoto(poster, caption);
   }
 
-  console.log("Posterlar Telegram kanalga yuborildi!");
+  console.log(
+    "Posterlar Telegram kanalga yuborildi!"
+  );
 }
 
 main().catch((error) => {
