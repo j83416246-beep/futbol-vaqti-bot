@@ -10,7 +10,8 @@ const CHANNEL = process.env.TELEGRAM_CHANNEL;
 const API_URL = "https://api.api-ninjas.com/v1/soccermatches";
 const TIMEZONE = "Asia/Tashkent";
 
-const LOGO_API = "https://www.thesportsdb.com/api/v1/json/123/searchteams.php";
+const LOGO_API =
+  "https://www.thesportsdb.com/api/v1/json/123/searchteams.php";
 
 const LEAGUES = [
   { name: "PREMIER LEAGUE", code: "epl", flag: "🏴" },
@@ -71,7 +72,6 @@ function getMatchWindow() {
     `${year}-${String(month).padStart(2, "0")}-` +
     `${String(day).padStart(2, "0")}`;
 
-  // Toshkent 07:00 = UTC 02:00
   const start = new Date(`${localDate}T02:00:00Z`);
 
   const end = new Date(
@@ -98,7 +98,7 @@ function formatDate(utcDate) {
   });
 }
 
-// ================= API MATCHES =================
+// ================= FOOTBALL API =================
 
 async function getMatches(league, date) {
   const url =
@@ -206,40 +206,31 @@ async function getTeamLogo(team) {
   try {
     const query = encodeURIComponent(teamName);
 
-    const url = `${LOGO_API}?t=${query}`;
-
-    console.log(`🔍 Logotip qidirilmoqda: ${teamName}`);
-
-    const response = await fetch(url);
+    const response = await fetch(
+      `${LOGO_API}?t=${query}`
+    );
 
     if (!response.ok) {
-      console.log(
-        `Logo API xatosi (${teamName}): ${response.status}`
-      );
-
+      console.log(`Logo API xatosi: ${teamName}`);
       logoCache.set(cacheKey, null);
-
       return null;
     }
 
     const data = await response.json();
-
     const teams = data.teams || [];
 
-    if (teams.length === 0) {
-      console.log(`❌ Logotip topilmadi: ${teamName}`);
-
+    if (!teams.length) {
+      console.log(`Logo topilmadi: ${teamName}`);
       logoCache.set(cacheKey, null);
-
       return null;
     }
 
     const normalizedName = normalizeTeamName(teamName);
 
     const selectedTeam =
-      teams.find(item => {
-        return normalizeTeamName(item.strTeam) === normalizedName;
-      }) || teams[0];
+      teams.find(item =>
+        normalizeTeamName(item.strTeam) === normalizedName
+      ) || teams[0];
 
     const imageUrl =
       selectedTeam.strBadge ||
@@ -247,20 +238,14 @@ async function getTeamLogo(team) {
       selectedTeam.strTeamLogo;
 
     if (!imageUrl) {
-      console.log(`❌ Badge mavjud emas: ${teamName}`);
-
       logoCache.set(cacheKey, null);
-
       return null;
     }
 
     const imageResponse = await fetch(imageUrl);
 
     if (!imageResponse.ok) {
-      console.log(`Logo rasm yuklanmadi: ${teamName}`);
-
       logoCache.set(cacheKey, null);
-
       return null;
     }
 
@@ -269,7 +254,7 @@ async function getTeamLogo(team) {
     );
 
     const logo = await sharp(imageBuffer)
-      .resize(68, 68, {
+      .resize(76, 76, {
         fit: "contain",
         background: {
           r: 255,
@@ -283,17 +268,13 @@ async function getTeamLogo(team) {
 
     logoCache.set(cacheKey, logo);
 
-    console.log(`✅ Logotip olindi: ${teamName}`);
+    console.log(`LOGO OLINDI: ${teamName}`);
 
     return logo;
 
   } catch (error) {
-    console.log(
-      `Logo xatosi (${teamName}): ${error.message}`
-    );
-
+    console.log(`Logo xatosi (${teamName}): ${error.message}`);
     logoCache.set(cacheKey, null);
-
     return null;
   }
 }
@@ -313,69 +294,71 @@ function escapeXml(text) {
 
 function createPosterSvg(league, matches, page, totalPages) {
   const width = 1080;
-  const height = 1450;
+  const height = 1350;
 
   const { start } = getMatchWindow();
+
+  const rowStart = 300;
+  const rowHeight = 112;
+  const rowGap = 10;
 
   let content = "";
 
   matches.forEach((match, index) => {
-    const y = 310 + index * 96;
+    const y = rowStart + index * (rowHeight + rowGap);
 
     const home = escapeXml(getTeamName(match.home_team));
     const away = escapeXml(getTeamName(match.away_team));
 
-    const homeAbbr = escapeXml(
-      match.home_team?.abbreviation || "HOME"
-    );
-
-    const awayAbbr = escapeXml(
-      match.away_team?.abbreviation || "AWAY"
-    );
-
     const time = formatTime(match.start_time);
 
     content += `
-      <rect x="55" y="${y}" width="970" height="82"
-        rx="18" fill="#17243b"
-        stroke="#293c5c" stroke-width="2"/>
+      <rect x="48" y="${y}" width="984" height="${rowHeight}"
+        rx="22" fill="#14243c"
+        stroke="#284363" stroke-width="2"/>
 
-      <rect x="75" y="${y + 12}" width="68" height="58"
-        rx="12" fill="#263d60"/>
+      <rect x="48" y="${y}" width="7" height="${rowHeight}"
+        rx="3" fill="#06b6d4"/>
 
-      <text x="109" y="${y + 49}" text-anchor="middle"
-        font-size="20" font-weight="bold" fill="#ffffff">
-        ${homeAbbr}
+      <text x="540" y="${y + 34}" text-anchor="middle"
+        font-size="17" font-weight="bold"
+        fill="#8ca5c7" letter-spacing="2">
+        MATCH ${String(index + 1).padStart(2, "0")}
       </text>
 
-      <text x="165" y="${y + 34}" font-size="25"
-        font-weight="bold" fill="#ffffff">
+      <text x="185" y="${y + 70}"
+        font-size="25" font-weight="bold"
+        fill="#ffffff">
         ${home}
       </text>
 
-      <text x="165" y="${y + 61}" font-size="18"
-        fill="#94a3b8">HOME</text>
+      <text x="185" y="${y + 96}"
+        font-size="16" fill="#8ca5c7">
+        HOME
+      </text>
 
-      <text x="540" y="${y + 49}" text-anchor="middle"
-        font-size="28" font-weight="bold" fill="#22d3ee">
+      <rect x="455" y="${y + 46}" width="170" height="48"
+        rx="15" fill="#092039"
+        stroke="#167aab" stroke-width="2"/>
+
+      <text x="540" y="${y + 78}" text-anchor="middle"
+        font-size="27" font-weight="bold"
+        fill="#22d3ee">
         ${time}
       </text>
 
-      <rect x="905" y="${y + 12}" width="68" height="58"
-        rx="12" fill="#263d60"/>
-
-      <text x="939" y="${y + 49}" text-anchor="middle"
-        font-size="20" font-weight="bold" fill="#ffffff">
-        ${awayAbbr}
-      </text>
-
-      <text x="885" y="${y + 34}" text-anchor="end"
-        font-size="25" font-weight="bold" fill="#ffffff">
+      <text x="895" y="${y + 70}"
+        text-anchor="end"
+        font-size="25" font-weight="bold"
+        fill="#ffffff">
         ${away}
       </text>
 
-      <text x="885" y="${y + 61}" text-anchor="end"
-        font-size="18" fill="#94a3b8">AWAY</text>
+      <text x="895" y="${y + 96}"
+        text-anchor="end"
+        font-size="16" fill="#8ca5c7">
+        AWAY
+      </text>
     `;
   });
 
@@ -385,60 +368,75 @@ function createPosterSvg(league, matches, page, totalPages) {
 
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#07111f"/>
-        <stop offset="100%" stop-color="#101f38"/>
+        <stop offset="0%" stop-color="#050d1b"/>
+        <stop offset="50%" stop-color="#0b1930"/>
+        <stop offset="100%" stop-color="#101f3c"/>
       </linearGradient>
 
       <linearGradient id="accent">
         <stop offset="0%" stop-color="#06b6d4"/>
         <stop offset="100%" stop-color="#2563eb"/>
       </linearGradient>
+
+      <linearGradient id="header">
+        <stop offset="0%" stop-color="#102c4a"/>
+        <stop offset="100%" stop-color="#101d38"/>
+      </linearGradient>
     </defs>
 
     <rect width="${width}" height="${height}" fill="url(#bg)"/>
 
-    <circle cx="950" cy="130" r="220"
-      fill="#0e7490" opacity="0.13"/>
+    <circle cx="950" cy="130" r="250"
+      fill="#0e7490" opacity="0.12"/>
 
-    <circle cx="80" cy="1200" r="250"
-      fill="#1d4ed8" opacity="0.12"/>
+    <circle cx="80" cy="1120" r="250"
+      fill="#1d4ed8" opacity="0.10"/>
 
-    <rect x="55" y="55" width="970" height="10"
+    <rect x="48" y="45" width="984" height="9"
       rx="5" fill="url(#accent)"/>
 
-    <text x="540" y="125" text-anchor="middle"
-      font-size="32" font-weight="bold"
+    <rect x="48" y="85" width="984" height="165"
+      rx="28" fill="url(#header)"
+      stroke="#263f60" stroke-width="2"/>
+
+    <text x="540" y="135" text-anchor="middle"
+      font-size="27" font-weight="bold"
       fill="#22d3ee" letter-spacing="8">
       FUTBOL VAQTI
     </text>
 
-    <text x="540" y="205" text-anchor="middle"
-      font-size="48" font-weight="bold" fill="#ffffff">
+    <text x="540" y="195" text-anchor="middle"
+      font-size="47" font-weight="bold"
+      fill="#ffffff">
       ${escapeXml(league.name)}
     </text>
 
-    <text x="540" y="255" text-anchor="middle"
-      font-size="25" fill="#94a3b8">
-      ${formatDate(start)}
+    <text x="540" y="230" text-anchor="middle"
+      font-size="20" fill="#9bb0cc">
+      ${formatDate(start)} • MATCHDAY
     </text>
 
-    <rect x="55" y="280" width="970" height="4"
-      rx="2" fill="#263c5d"/>
+    <rect x="48" y="270" width="984" height="3"
+      rx="2" fill="#294365"/>
 
     ${content}
 
-    <text x="540" y="1315" text-anchor="middle"
-      font-size="25" font-weight="bold" fill="#22d3ee">
+    <rect x="48" y="1210" width="984" height="2"
+      fill="#294365"/>
+
+    <text x="540" y="1260" text-anchor="middle"
+      font-size="25" font-weight="bold"
+      fill="#22d3ee">
       FUTBOL YANGILIKLARI VA O'YINLAR
     </text>
 
-    <text x="540" y="1360" text-anchor="middle"
+    <text x="540" y="1300" text-anchor="middle"
       font-size="20" fill="#94a3b8">
       @FutbolVaqti12
     </text>
 
-    <text x="540" y="1405" text-anchor="middle"
-      font-size="17" fill="#64748b">
+    <text x="540" y="1330" text-anchor="middle"
+      font-size="15" fill="#64748b">
       ${page} / ${totalPages}
     </text>
 
@@ -446,7 +444,7 @@ function createPosterSvg(league, matches, page, totalPages) {
   `;
 }
 
-// ================= CREATE POSTER WITH LOGOS =================
+// ================= CREATE POSTER =================
 
 async function createPoster(league, matches, page, totalPages) {
   const svg = createPosterSvg(
@@ -462,42 +460,44 @@ async function createPoster(league, matches, page, totalPages) {
 
   const logoLayers = [];
 
+  const rowStart = 300;
+  const rowHeight = 112;
+  const rowGap = 10;
+
   for (let index = 0; index < matches.length; index++) {
     const match = matches[index];
 
-    const homeLogo = await getTeamLogo(match.home_team);
-    const awayLogo = await getTeamLogo(match.away_team);
+    const [homeLogo, awayLogo] = await Promise.all([
+      getTeamLogo(match.home_team),
+      getTeamLogo(match.away_team)
+    ]);
 
-    const y = 310 + index * 96 + 7;
+    const y = rowStart + index * (rowHeight + rowGap);
 
-    // Home logotip
     if (homeLogo) {
       logoLayers.push({
         input: homeLogo,
-        left: 75,
-        top: y
+        left: 85,
+        top: y + 18
       });
     }
 
-    // Away logotip
     if (awayLogo) {
       logoLayers.push({
         input: awayLogo,
-        left: 905,
-        top: y
+        left: 920,
+        top: y + 18
       });
     }
   }
 
-  if (logoLayers.length === 0) {
-    console.log("⚠️ Bu posterda logotip topilmadi.");
+  console.log(
+    `Poster logotiplari: ${logoLayers.length} ta`
+  );
 
+  if (!logoLayers.length) {
     return basePoster;
   }
-
-  console.log(
-    `🖼 Posterga ${logoLayers.length} ta logotip joylanmoqda.`
-  );
 
   return await sharp(basePoster)
     .composite(logoLayers)
@@ -516,7 +516,7 @@ async function sendPhoto(photo, caption) {
   form.append(
     "photo",
     new Blob([photo], { type: "image/png" }),
-    "poster.png"
+    "futbol-vaqti.png"
   );
 
   const response = await fetch(
@@ -535,7 +535,7 @@ async function sendPhoto(photo, caption) {
     );
   }
 
-  console.log("✅ Poster kanalga yuborildi!");
+  console.log("POSTER TELEGRAMGA YUBORILDI!");
 }
 
 // ================= MAIN =================
@@ -575,7 +575,7 @@ async function main() {
 
       totalMatches += matches.length;
 
-      const pageSize = 10;
+      const pageSize = 8;
 
       const totalPages = Math.ceil(
         matches.length / pageSize
@@ -619,16 +619,11 @@ async function main() {
     );
   }
 
-  console.log("\nBarcha ligalar tekshirildi.");
-
-  console.log(
-    "Jami topilgan o'yinlar:",
-    totalMatches
-  );
+  console.log("\nBARCHA LIGALAR TEKSHIRILDI.");
+  console.log("Jami topilgan o'yinlar:", totalMatches);
 }
 
 main().catch(error => {
   console.error("BOT XATOSI:", error);
-
   process.exit(1);
 });
