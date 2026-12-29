@@ -3,7 +3,7 @@ name: FUTBOL VAQTI BOT
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
 
       - name: Save posted news history
         run: |
