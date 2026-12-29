@@ -3,11 +3,14 @@ const sharp = require("sharp");
 const fs = require("fs");
 
 const API_KEY = process.env.API_NINJAS_KEY;
+const FOOTBALL_API_KEY = process.env.FOOTBALL_API_KEY;
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL = process.env.TELEGRAM_CHANNEL;
 
 const API_URL = "https://api.api-ninjas.com/v1/soccermatches";
+const FOOTBALL_API_URL = "https://v3.football.api-sports.io";
 const LOGO_API = "https://www.thesportsdb.com/api/v1/json/123/searchteams.php";
+
 const TIMEZONE = "Asia/Tashkent";
 const STATE_FILE = "state.json";
 
@@ -111,7 +114,7 @@ function formatDate(date) {
   });
 }
 
-// ================= API =================
+// ================= API NINJAS =================
 
 async function getMatches(league, date) {
   const response = await fetch(
@@ -180,12 +183,42 @@ function normalize(value) {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function normalizeTeam(value) {
+  let name = normalize(value);
+
+  const aliases = {
+    "psg": "parissaintgermain",
+    "parissg": "parissaintgermain",
+    "manutd": "manchesterunited",
+    "manunited": "manchesterunited",
+    "manchesterutd": "manchesterunited",
+    "inter": "intermilan",
+    "internazionale": "intermilan",
+    "acmilan": "acmilan",
+    "atleticomadrid": "atleticomadrid",
+    "bayern": "bayernmunich",
+    "besiktas": "besiktas"
+  };
+
+  if (aliases[name]) name = aliases[name];
+
+  name = name
+    .replace(/^fc/, "")
+    .replace(/fc$/, "")
+    .replace(/^afc/, "")
+    .replace(/^cf/, "")
+    .replace(/^sc/, "")
+    .replace(/^club/, "");
+
+  return name;
+}
+
 function isBigTeamMatch(match) {
-  const home = normalize(teamName(match.home_team));
-  const away = normalize(teamName(match.away_team));
+  const home = normalizeTeam(teamName(match.home_team));
+  const away = normalizeTeam(teamName(match.away_team));
 
   return BIG_TEAMS.some(team => {
-    const key = normalize(team);
+    const key = normalizeTeam(team);
     return home.includes(key) || away.includes(key);
   });
 }
@@ -198,6 +231,199 @@ function isResolved(match) {
   return ["final", "postponed", "canceled"].includes(
     String(match.status || "").toLowerCase()
   );
+}
+
+// ================= API-FOOTBALL VOQEALARI =================
+
+const footballFixturesCache = new Map();
+const footballEventsCache = new Map();
+
+async function getFootballFixtures(date) {
+  if (footballFixturesCache.has(date)) {
+    return footballFixturesCache.get(date);
+  }
+
+  const response = await fetch(
+    `${FOOTBALL_API_URL}/fixtures?date=${encodeURIComponent(date)}&timezone=${encodeURIComponent(TIMEZONE)}`,
+    {
+      headers: {
+        "x-apisports-key": FOOTBALL_API_KEY
+      }
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`API-Football fixtures xatosi: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (data.errors && Object.keys(data.errors).length > 0) {
+    throw new Error("API-Football: " + JSON.stringify(data.errors));
+  }
+
+  const fixtures = data.response || [];
+  footballFixturesCache.set(date, fixtures);
+
+  console.log(`API-Football ${date}: ${fixtures.length} ta fixture`);
+
+  return fixtures;
+}
+
+function findFootballFixture(match, fixtures) {
+  const ninjasHome = normalizeTeam(teamName(match.home_team));
+  const ninjasAway = normalizeTeam(teamName(match.away_team));
+  const ninjasTime = new Date(match.start_time).getTime();
+
+  let bestFixture = null;
+  let bestDifference = Infinity;
+
+  for (const fixture of fixtures) {
+    const apiHome = normalizeTeam(fixture.teams?.home?.name);
+    const apiAway = normalizeTeam(fixture.teams?.away?.name);
+
+    const sameOrder =
+      ninjasHome === apiHome && ninjasAway === apiAway;
+
+    const reverseOrder =
+      ninjasHome === apiAway && ninjasAway === apiHome;
+
+    if (!sameOrder && !reverseOrder) continue;
+
+    const apiTime = new Date(fixture.fixture?.date).getTime();
+    const difference = Math.abs(ninjasTime - apiTime);
+
+    // Boshlanish vaqti farqi 3 soatdan oshsa, mos deb olinmaydi.
+    if (difference > 3 * 60 * 60 * 1000) continue;
+
+    if (difference < bestDifference) {
+      bestDifference = difference;
+      bestFixture = fixture;
+    }
+  }
+
+  return bestFixture;
+}
+
+async function getFootballEvents(fixtureId) {
+  if (footballEventsCache.has(fixtureId)) {
+    return footballEventsCache.get(fixtureId);
+  }
+
+  const response = await fetch(
+    `${FOOTBALL_API_URL}/fixtures/events?fixture=${fixtureId}`,
+    {
+      headers: {
+        "x-apisports-key": FOOTBALL_API_KEY
+      }
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`API-Football events xatosi: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  if (data.errors && Object.keys(data.errors).length > 0) {
+    throw new Error("API-Football events: " + JSON.stringify(data.errors));
+  }
+
+  const events = data.response || [];
+  footballEventsCache.set(fixtureId, events);
+
+  return events;
+}
+
+function eventMinute(event) {
+  const elapsed = event.time?.elapsed ?? "";
+  const extra = event.time?.extra;
+
+  return extra
+    ? `${elapsed}+${extra}'`
+    : `${elapsed}'`;
+}
+
+function formatFootballEvents(events) {
+  const lines = [];
+
+  for (const event of events) {
+    const type = String(event.type || "").toLowerCase();
+    const detail = String(event.detail || "").toLowerCase();
+    const player = event.player?.name || "Noma'lum futbolchi";
+    const assist = event.assist?.name;
+    const team = event.team?.name || "";
+    const minute = eventMinute(event);
+
+    if (type === "goal") {
+      let text = `⚽ ${minute} ${player}`;
+
+      if (assist && assist !== "null") {
+        text += ` (🎯 ${assist})`;
+      }
+
+      lines.push(text);
+    } else if (type === "card") {
+      if (detail.includes("yellow")) {
+        lines.push(`🟨 ${minute} ${player}`);
+      } else if (detail.includes("red")) {
+        lines.push(`🟥 ${minute} ${player}`);
+      } else {
+        lines.push(`🟨/🟥 ${minute} ${player} — ${event.detail}`);
+      }
+    } else if (type === "subst") {
+      const entering = event.assist?.name || "Noma'lum";
+
+      lines.push(
+        `🔄 ${minute} ${player} ➜ ${entering}`
+      );
+    } else if (type === "var") {
+      lines.push(`📺 ${minute} VAR: ${event.detail}`);
+    } else if (type === "penalty") {
+      lines.push(`⚽ ${minute} Penalti: ${player}`);
+    }
+  }
+
+  return lines;
+}
+
+async function enrichBigMatch(match, window) {
+  const date1 = dateString(window.start);
+  const date2 = dateString(window.end);
+
+  try {
+    const [fixtures1, fixtures2] = await Promise.all([
+      getFootballFixtures(date1),
+      getFootballFixtures(date2)
+    ]);
+
+    const fixtures = [...fixtures1, ...fixtures2];
+    const fixture = findFootballFixture(match, fixtures);
+
+    if (!fixture) {
+      console.log(
+        `API-Football o'yini mos kelmadi: ${teamName(match.home_team)} - ${teamName(match.away_team)}`
+      );
+
+      match.eventLines = [];
+      return match;
+    }
+
+    console.log(
+      `API-Football mos o'yin topildi: ${fixture.teams.home.name} - ${fixture.teams.away.name}, ID: ${fixture.fixture.id}`
+    );
+
+    const events = await getFootballEvents(fixture.fixture.id);
+    match.eventLines = formatFootballEvents(events);
+
+    console.log("Topilgan voqealar:", match.eventLines.length);
+
+    return match;
+  } catch (error) {
+    console.log("O'yin voqealari xatosi:", error.message);
+    match.eventLines = [];
+    return match;
+  }
 }
 
 // ================= LOGOTIPLAR =================
@@ -283,7 +509,7 @@ function posterSvg(title, matches, page, totalPages, combined) {
   const width = 1080;
   const height = 1350;
   const rowStart = 285;
-  const rowHeight = 112;
+  const rowHeight = combined ? 112 : 440;
   const gap = 9;
 
   let rows = "";
@@ -325,6 +551,39 @@ function posterSvg(title, matches, page, totalPages, combined) {
         ${away.slice(0, 20)}
       </text>
     `;
+
+    if (!combined) {
+      const events = match.eventLines || [];
+
+      if (events.length === 0) {
+        rows += `
+          <text x="540" y="${y + 145}" text-anchor="middle"
+            font-size="21" fill="#94a3b8">
+            Voqealar ma'lumoti topilmadi
+          </text>
+        `;
+      } else {
+        const shownEvents = events.slice(0, 9);
+
+        shownEvents.forEach((line, eventIndex) => {
+          rows += `
+            <text x="90" y="${y + 125 + eventIndex * 32}"
+              font-size="20" fill="#e2e8f0">
+              ${xml(line)}
+            </text>
+          `;
+        });
+
+        if (events.length > 9) {
+          rows += `
+            <text x="90" y="${y + 125 + 9 * 32}"
+              font-size="18" fill="#94a3b8">
+              + yana ${events.length - 9} ta voqea
+            </text>
+          `;
+        }
+      }
+    }
   });
 
   return `
@@ -389,7 +648,7 @@ async function createPoster(title, matches, page, totalPages, combined) {
   const layers = [];
 
   const rowStart = 285;
-  const rowHeight = 112;
+  const rowHeight = combined ? 112 : 440;
   const gap = 9;
 
   for (let i = 0; i < matches.length; i++) {
@@ -439,7 +698,7 @@ async function sendPhoto(photo, caption) {
 
 // ================= KATTA JAMOALAR =================
 
-async function postBigTeamMatches(matches) {
+async function postBigTeamMatches(matches, window) {
   const finished = matches.filter(
     match => isFinal(match) && isBigTeamMatch(match)
   );
@@ -448,6 +707,9 @@ async function postBigTeamMatches(matches) {
     const id = String(match.game_id);
 
     if (state.sentBigMatches.includes(id)) continue;
+
+    // API-Football'dan gol, assist, kartochka va almashtirishlarni olish
+    await enrichBigMatch(match, window);
 
     const poster = await createPoster(
       match.league_name || "FUTBOL",
@@ -535,9 +797,9 @@ async function postCombinedMatches(matches, windowKey) {
 // ================= MAIN =================
 
 async function main() {
-  if (!API_KEY || !BOT_TOKEN || !CHANNEL) {
+  if (!API_KEY || !FOOTBALL_API_KEY || !BOT_TOKEN || !CHANNEL) {
     throw new Error(
-      "API_NINJAS_KEY, TELEGRAM_BOT_TOKEN yoki TELEGRAM_CHANNEL topilmadi!"
+      "API_NINJAS_KEY, FOOTBALL_API_KEY, TELEGRAM_BOT_TOKEN yoki TELEGRAM_CHANNEL topilmadi!"
     );
   }
 
@@ -582,7 +844,7 @@ async function main() {
 
   console.log("Jami o'yinlar:", matches.length);
 
-  await postBigTeamMatches(matches);
+  await postBigTeamMatches(matches, window);
 
   if (allLeaguesLoaded) {
     await postCombinedMatches(matches, windowKey);
