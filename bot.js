@@ -451,6 +451,21 @@ async function enrichBigMatch(match, window) {
 
 const logoCache = new Map();
 
+// So'rovlar limiti (429) bo'lsa, bir daqiqa kutib qayta urinadi.
+async function fetchLogo(url) {
+  let response = await fetch(url);
+
+  if (response.status === 429) {
+    console.log("Logotip limiti tugadi, 61 soniya kutilmoqda...");
+
+    await new Promise(resolve => setTimeout(resolve, 61000));
+
+    response = await fetch(url);
+  }
+
+  return response;
+}
+
 async function getTeamLogo(team) {
   const name = teamName(team);
   const key = normalize(name);
@@ -458,11 +473,12 @@ async function getTeamLogo(team) {
   if (logoCache.has(key)) return logoCache.get(key);
 
   try {
-    const response = await fetch(
+    const response = await fetchLogo(
       `${LOGO_API}?t=${encodeURIComponent(name)}`
     );
 
     if (!response.ok) {
+      console.log(`Logo topilmadi ${name}: qidiruv ${response.status}`);
       logoCache.set(key, null);
 
       return null;
@@ -472,6 +488,7 @@ async function getTeamLogo(team) {
     const teams = data.teams || [];
 
     if (!teams.length) {
+      console.log(`Logo topilmadi ${name}: jamoa topilmadi`);
       logoCache.set(key, null);
 
       return null;
@@ -491,9 +508,10 @@ async function getTeamLogo(team) {
       return null;
     }
 
-    const imageResponse = await fetch(imageUrl);
+    const imageResponse = await fetchLogo(imageUrl);
 
     if (!imageResponse.ok) {
+      console.log(`Logo topilmadi ${name}: rasm ${imageResponse.status}`);
       logoCache.set(key, null);
 
       return null;
@@ -564,7 +582,7 @@ function posterSvg(title, matches, page, totalPages, combined) {
         ${label}
       </text>
 
-      <text x="200" y="${y + 65}" text-anchor="middle"
+      <text x="190" y="${y + 65}" text-anchor="start"
         font-size="23" font-weight="bold" fill="#ffffff">
         ${home.slice(0, 20)}
       </text>
@@ -574,7 +592,7 @@ function posterSvg(title, matches, page, totalPages, combined) {
         ${hs} : ${as}
       </text>
 
-      <text x="880" y="${y + 65}" text-anchor="middle"
+      <text x="890" y="${y + 65}" text-anchor="end"
         font-size="23" font-weight="bold" fill="#ffffff">
         ${away.slice(0, 20)}
       </text>
@@ -861,7 +879,7 @@ function schedulePosterSvg(matches, page, totalPages) {
         ${league}
       </text>
 
-      <text x="200" y="${y + 78}" text-anchor="middle"
+      <text x="190" y="${y + 78}" text-anchor="start"
         font-size="22" font-weight="bold" fill="#ffffff">
         ${home}
       </text>
@@ -874,7 +892,7 @@ function schedulePosterSvg(matches, page, totalPages) {
         ${time}
       </text>
 
-      <text x="880" y="${y + 78}" text-anchor="middle"
+      <text x="890" y="${y + 78}" text-anchor="end"
         font-size="22" font-weight="bold" fill="#ffffff">
         ${away}
       </text>
