@@ -1,4 +1,3 @@
-```yaml
 name: FUTBOL VAQTI BOT
 
 on:
@@ -53,4 +52,3 @@ jobs:
               git push
             )
           fi
-```
