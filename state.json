@@ -1,9 +1,14 @@
 {
   "sentBigMatches": [
-    "epl-20261229-mnc-eve"
+    "epl-20261229-mnc-eve",
+    "epl-20261230-ars-ful",
+    "epl-20261230-sun-man",
+    "epl-20261230-che-ips",
+    "epl-20261230-liv-avl"
   ],
   "sentCombinedWindows": [
-    "2026-12-29"
+    "2026-12-29",
+    "2026-12-30"
   ],
   "sentScheduleWindows": [
     "2026-12-30"
