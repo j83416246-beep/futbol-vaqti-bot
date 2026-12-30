@@ -984,8 +984,8 @@ async function postDailySchedule(matches, windowKey) {
     timeParts[part.type] = part.value;
   }
 
-  // Jadval faqat rejalashtirilgan 09:00 Tashkent ishga tushishida yuboriladi.
-  if (timeParts.hour !== "09") {
+  // Jadval Toshkent vaqti bilan 09:00 dan 18:00 gacha, kuniga bir marta yuboriladi.
+  if (Number(timeParts.hour) < 9 || Number(timeParts.hour) >= 18) {
     console.log(
       `Kunlik jadval yuborilmaydi: hozir Toshkent vaqti ${timeParts.hour}:${timeParts.minute}`
     );
@@ -1025,9 +1025,9 @@ async function postDailySchedule(matches, windowKey) {
     );
 
     const caption =
-      `📅 BUGUNGI FUTBOL O'YINLARI JADVALI\\n` +
-      `🕒 Toshkent vaqti\\n` +
-      `🏟 O'yinlar: ${scheduled.length}\\n` +
+      `📅 BUGUNGI FUTBOL O'YINLARI JADVALI\n` +
+      `🕒 Toshkent vaqti\n` +
+      `🏟 O'yinlar: ${scheduled.length}\n` +
       `📢 @FutbolVaqti12`;
 
     await sendPhoto(poster, caption);
